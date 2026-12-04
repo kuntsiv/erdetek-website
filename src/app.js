@@ -549,6 +549,13 @@ function buildArticleDetail(article, lang, ui) {
     sources.className = "article-detail__sources";
     sources.appendChild(textElement("h2", "article-detail__section-title", ui.sources));
     const list = document.createElement("ul");
+    const seenUrls = new Set();
+    const markUrl = (href) => {
+      const key = String(href);
+      if (seenUrls.has(key)) return false;
+      seenUrls.add(key);
+      return true;
+    };
     if (sourceText) {
       const item = document.createElement("li");
       const urlMatch = sourceText.match(/https?:\/\/[^\s]+/i);
@@ -560,10 +567,20 @@ function buildArticleDetail(article, lang, ui) {
         link.setAttribute("rel", "noopener noreferrer");
         link.textContent = urlMatch[0];
         item.appendChild(link);
+        markUrl(url);
       } else {
         item.textContent = sourceText;
       }
       if (item.childNodes.length) list.appendChild(item);
+      sourceEvidence.forEach((evidence) => {
+        const href = evidence && typeof evidence === "object" && !Array.isArray(evidence)
+          ? safeHref(evidence.url ?? evidence.href)
+          : null;
+        if (href && markUrl(href)) {
+          const evidenceItem = document.createElement("li");
+          if (appendMetaValue(evidenceItem, evidence)) list.appendChild(evidenceItem);
+        }
+      });
     } else {
       sourceEvidence.forEach((evidence) => {
         const item = document.createElement("li");
