@@ -1,8 +1,11 @@
+import {brandbook} from "./erdetek-brandbook.js";
+import {initControls, storeLanguage} from "./erdetek-controls.js";
+import {aliasRoute, localPath, pathRoute} from "./erdetek-routes.js";
+
 const root = document.getElementById("root");
 let site;
 let validLanguages = new Set();
 const SUPPORTED_LANGUAGES = ["pl", "uk", "ru", "en", "de", "fr", "es"];
-const MENU_LABELS = { pl: "Menu", uk: "Меню", ru: "Меню", en: "Menu", de: "Menü", fr: "Menu", es: "Menú" };
 const DEFAULT_DESCRIPTION = document.querySelector('meta[name="description"]')?.getAttribute("content") || "";
 const ARTICLE_UI = {
   pl: {
@@ -93,117 +96,12 @@ function html(value) {
     .replaceAll("'", "&#039;");
 }
 
-function currentLanguage() {
-  const fromHash = location.hash.match(/lang=([a-z]{2})/);
-  const stored = localStorage.getItem("erdetek.lang");
-  const browser = navigator.language?.slice(0, 2);
-  return [fromHash?.[1], stored, browser, "en"].find((code) => validLanguages.has(code));
-}
-
-function currentRoute() {
-  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
-  const langParam = params.get("lang");
-  const lang = validLanguages.has(langParam) ? langParam : currentLanguage();
-  return {
-    articleId: params.get("article"),
-    lang: lang || "en",
-  };
-}
-
-function articleHash(contentId, lang) {
-  return `#article=${encodeURIComponent(contentId)}&lang=${encodeURIComponent(lang)}`;
-}
-
 function canonicalUrl(contentId, lang) {
-  return `${location.origin}${location.pathname}${articleHash(contentId, lang)}`;
+  return `https://erdetek.eu${localPath(lang, `articles/${encodeURIComponent(contentId)}`)}`;
 }
 
 function articleUi(lang) {
   return ARTICLE_UI[lang] || ARTICLE_UI.en;
-}
-
-function setLanguage(language) {
-  if (!validLanguages.has(language)) return;
-  localStorage.setItem("erdetek.lang", language);
-  document.documentElement.lang = language;
-  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
-  const articleId = params.get("article");
-  if (articleId) {
-    const target = articleHash(articleId, language);
-    if (location.hash === target) {
-      renderRoute();
-    } else {
-      location.hash = target;
-    }
-    return;
-  }
-  render(language);
-}
-
-function bindLanguageButtons() {
-  document.querySelectorAll("[data-lang]").forEach((button) => {
-    button.addEventListener("click", () => setLanguage(button.dataset.lang));
-  });
-  bindMobileNavOnce();
-}
-
-function closeMobileNav() {
-  const toggle = document.querySelector(".nav-toggle");
-  if (!toggle) return;
-  toggle.setAttribute("aria-expanded", "false");
-  const nav = document.getElementById(toggle.getAttribute("aria-controls") || "");
-  if (nav) {
-    nav.hidden = true;
-    nav.classList.remove("is-open");
-  }
-}
-
-// Single delegated document-level handler pair, bound once per page lifetime.
-// root.innerHTML re-renders replace all header markup, so per-element
-// listeners would leak on every language/article rerender.
-let mobileNavBound = false;
-function resetNavAboveBreakpoint() {
-  const toggle = document.querySelector(".nav-toggle");
-  const nav = document.getElementById(toggle?.getAttribute("aria-controls") || "primary-nav");
-  if (window.matchMedia("(width > 720px)").matches) {
-    if (toggle) toggle.setAttribute("aria-expanded", "false");
-    if (nav) {
-      nav.hidden = false;
-      nav.classList.remove("is-open");
-    }
-    return;
-  }
-  if (toggle && toggle.getAttribute("aria-expanded") !== "true" && nav) {
-    nav.hidden = true;
-    nav.classList.remove("is-open");
-  }
-}
-function bindMobileNavOnce() {
-  if (mobileNavBound) return;
-  mobileNavBound = true;
-  window.addEventListener("resize", resetNavAboveBreakpoint);
-  resetNavAboveBreakpoint();
-  document.addEventListener("click", (event) => {
-    const toggle = event.target.closest(".nav-toggle");
-    if (toggle) {
-      const nav = document.getElementById(toggle.getAttribute("aria-controls") || "");
-      const expanded = toggle.getAttribute("aria-expanded") === "true";
-      toggle.setAttribute("aria-expanded", String(!expanded));
-      if (nav) {
-        nav.hidden = expanded;
-        nav.classList.toggle("is-open", !expanded);
-      }
-      return;
-    }
-    if (event.target.closest(".nav a[href^='#']")) closeMobileNav();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    const toggle = document.querySelector(".nav-toggle[aria-expanded='true']");
-    if (!toggle) return;
-    closeMobileNav();
-    toggle.focus();
-  });
 }
 
 function textWithEm(parts) {
@@ -498,20 +396,19 @@ function buildCta(cta, ui) {
   return null;
 }
 
-function buildArticleDetail(article, lang, ui) {
+function buildArticleDetail(article, lang, ui, view) {
   const wrapper = document.createElement("article");
   wrapper.className = "article-detail__content";
 
   const back = document.createElement("a");
   back.className = "btn btn--ghost article-detail__back";
-  back.setAttribute("href", "#insights");
-  back.textContent = ui.back;
+  back.setAttribute("href", localPath(lang, "analizy"));
+  back.textContent = `← ${view.labels.all}`;
   wrapper.appendChild(back);
 
-  const kicker = plainTextFrom(article.kicker);
-  if (kicker) wrapper.appendChild(textElement("span", "kicker", kicker));
-
+  wrapper.insertAdjacentHTML("beforeend", view.articleMeta(article));
   wrapper.appendChild(textElement("h1", "article-detail__title", plainTextFrom(article.title) || article.title));
+  wrapper.insertAdjacentHTML("beforeend", view.articleImage(article, "article-engraving"));
 
   const summary = plainTextFrom(article.summary);
   if (summary) wrapper.appendChild(textElement("p", "article-detail__summary", summary));
@@ -537,7 +434,17 @@ function buildArticleDetail(article, lang, ui) {
   if (altText) wrapper.appendChild(textElement("p", "article-detail__alt", altText));
 
   const cta = buildCta(article.cta, ui);
-  if (cta) wrapper.appendChild(cta);
+  if (cta) {
+    cta.insertAdjacentHTML("afterbegin", view.mark("warm"));
+    wrapper.appendChild(cta);
+  } else {
+    const contact = textElement("div", "article-detail__cta", "");
+    contact.insertAdjacentHTML("afterbegin", view.mark("warm"));
+    const link = textElement("a", "btn--solid", view.labels.write);
+    link.href = `mailto:${site.company.email}`;
+    contact.append(link);
+    wrapper.append(contact);
+  }
 
   const metadata = article.metadata && typeof article.metadata === "object" && !Array.isArray(article.metadata)
     ? article.metadata
@@ -593,15 +500,16 @@ function buildArticleDetail(article, lang, ui) {
     }
   }
 
+  wrapper.insertAdjacentHTML("beforeend", view.related(article));
   return wrapper;
 }
 
-function buildUnavailable(ui) {
+function buildUnavailable(ui, lang) {
   const wrapper = document.createElement("article");
   wrapper.className = "article-detail__content article-detail__unavailable";
   const back = document.createElement("a");
   back.className = "btn btn--ghost article-detail__back";
-  back.setAttribute("href", "#insights");
+  back.setAttribute("href", localPath(lang, "analizy"));
   back.textContent = ui.back;
   wrapper.appendChild(back);
   wrapper.appendChild(textElement("h1", "article-detail__title", ui.unavailableTitle));
@@ -706,102 +614,10 @@ function updateUnavailableMeta(lang) {
   clearArticleMeta();
 }
 
-function resetPageMeta(t) {
-  document.title = `${site.company.shortName} - ${t.nav[0]}`;
-  ensureDescriptionMeta().setAttribute("content", DEFAULT_DESCRIPTION);
-  clearArticleMeta();
-}
-
-function renderTopbar(t, lang) {
-  const navIds = ["capabilities", "coverage", "methodology", "insights", "about", "contact"];
-  return `
-    <header class="topbar">
-      <div class="container topbar__inner">
-        <a href="#" class="brand" aria-label="Erdetek home">
-          <span class="brand__mark" aria-hidden="true"></span>
-          <span>${site.company.shortName}</span>
-          <span class="brand__co">${site.company.legalSuffix}</span>
-        </a>
-        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
-          <span class="nav-toggle__bars" aria-hidden="true"></span>
-          <span class="nav-toggle__text">${html(MENU_LABELS[lang] || MENU_LABELS.en)}</span>
-        </button>
-        <nav class="nav" id="primary-nav" aria-label="Primary">
-          ${t.nav.map((label, index) => `<a href="#${navIds[index]}" class="${index === 5 ? "pill" : ""}">${html(label)}</a>`).join("")}
-          <span class="lang-switch" aria-label="Language">
-            ${site.languages.filter((language) => validLanguages.has(language.code)).map((language) => `<button type="button" data-lang="${language.code}" aria-pressed="${language.code === lang}" title="${html(language.name)}">${html(language.label)}</button>`).join("")}
-          </span>
-        </nav>
-        <a href="#contact" class="topbar__cta">${html(t.nav[5])}</a>
-      </div>
-    </header>
-  `;
-}
-
-function renderTicker() {
-  const items = [...site.market, ...site.market].map(({ sym, px, chg, pct, up, tag }) => `
-    <div class="ticker__item">
-      <span class="ticker__sym">${html(sym)}</span>
-      <span class="ticker__px">${html(px)}</span>
-      <span class="ticker__chg ${up ? "up" : "down"}">${html(chg)} ${html(pct)}</span>
-      <span class="ticker__tag">${html(tag)}</span>
-    </div>
-  `).join("");
-  return `<div class="ticker" aria-label="Indicative market levels"><div class="ticker__rail">${items}</div></div>`;
-}
-
-function renderHero(t) {
-  return `
-    <section class="hero">
-      <div class="container hero__grid">
-        <div>
-          <span class="kicker">${html(t.heroKicker)}</span>
-          <h1 class="hero__title">${textWithEm(t.heroTitle)}</h1>
-          <div class="btn-row">
-            <a href="#contact" class="btn btn--solid">${html(t.heroCta[0])} <span class="arrow">→</span></a>
-            <a href="#capabilities" class="btn btn--ghost">${html(t.heroCta[1])} <span class="arrow">→</span></a>
-          </div>
-        </div>
-        <div>
-          <p class="hero__lede">${html(t.heroLede)}</p>
-          <div class="hero__meta">
-            ${t.meta.map(([label, value]) => `<div class="hero__meta-row"><span>${html(label)}</span><strong>${html(value)}</strong></div>`).join("")}
-          </div>
-        </div>
-      </div>
-    </section>
-  `;
-}
-
-function renderStats(t) {
-  return `
-    <section class="stats">
-      <div class="container stats__grid">
-        ${t.stats.map(([n, supOrLabel, maybeLabel]) => {
-          const sup = maybeLabel === undefined ? "+" : supOrLabel;
-          const label = maybeLabel === undefined ? supOrLabel : maybeLabel;
-          return `<div class="stat"><div class="stat__n">${html(n)}${sup ? `<sup>${html(sup)}</sup>` : ""}</div><div class="stat__label">${html(label)}</div></div>`;
-        }).join("")}
-      </div>
-    </section>
-  `;
-}
-
-function renderTrust(t) {
-  return `
-    <section class="trust">
-      <div class="container trust__inner">
-        <div class="trust__label">${html(t.trust)}</div>
-        <div class="trust__marks">${t.trustMarks.map((mark) => `<div class="trust__mark">${html(mark)}</div>`).join("")}</div>
-      </div>
-    </section>
-  `;
-}
-
 function capabilitiesItems(t, lang) {
   if (lang === "en") return site.shared.capabilities;
   const items = Array.isArray(t.capabilities) ? t.capabilities : [];
-  return items.slice(0, 5).map(({ n, title, body, tag }) => ({ n, title, body, tag }));
+  return items.slice(0, 5);
 }
 
 function renderCapabilities(t, lang) {
@@ -859,44 +675,6 @@ function renderMethod(t) {
   `;
 }
 
-function renderArticleCard(article, lang, ui) {
-  const href = html(articleHash(article.content_id, lang));
-  const title = plainTextFrom(article.title) || article.title;
-  const summary = plainTextFrom(article.summary);
-  const kicker = plainTextFrom(article.kicker) || scalarText(article.content_type);
-  const date = scalarText(article.date);
-  const labels = labelTexts(article.labels).slice(0, 3);
-  const metaParts = [kicker, date, ...labels].filter(Boolean)
-    .map((value) => `<span>${html(value)}</span>`).join("");
-  return `
-    <article class="article article--generated">
-      ${metaParts ? `<div class="article__meta">${metaParts}</div>` : ""}
-      <h3 class="article__title"><a class="article__title-link" href="${href}">${html(title)}</a></h3>
-      ${summary ? `<p class="article__body">${html(summary)}</p>` : ""}
-      <a class="article__more" href="${href}">${html(ui.read)} <span class="arrow">→</span></a>
-    </article>
-  `;
-}
-
-function renderInsights(t, lang) {
-  const ui = articleUi(lang);
-  const generated = getArticles(lang).map((article) => renderArticleCard(article, lang, ui)).join("");
-  return `
-    <section class="pull"><div class="container pull__inner"><div class="pull__mark">"</div><p class="pull__text">${html(t.pull)}</p><div class="pull__attr">${html(t.pullAttr || site.company.name)}</div></div></section>
-    <section id="insights" class="insights">
-      <div class="container">
-        <div class="section-head">
-          <div><span class="kicker">${html(t.nav[3])}</span><h2 class="section-head__title">${textWithEm(t.insightsTitle)}</h2></div>
-          <p class="section-head__desc">${html(t.insightsDesc || t.capsDesc)}</p>
-        </div>
-        <div class="insights__grid">
-          ${generated}
-        </div>
-      </div>
-    </section>
-  `;
-}
-
 function renderAbout(t) {
   return `
     <section id="about" class="about">
@@ -922,7 +700,7 @@ function renderContact(t) {
           <p class="cta__body">${html(t.contactBody)}</p>
           <div class="btn-row">
             <a class="btn btn--solid" href="mailto:${site.company.email}">${html(t.contactCta?.[0] || site.company.email)} <span class="arrow">→</span></a>
-            <a class="btn btn--ghost" href="#about">${html(t.contactCta?.[1] || "README")} <span class="arrow">→</span></a>
+            <a class="btn btn--ghost" href="${localPath(document.documentElement.lang, "about")}">${html(t.contactCta?.[1] || "README")} <span class="arrow">→</span></a>
           </div>
         </div>
       </div>
@@ -930,94 +708,70 @@ function renderContact(t) {
   `;
 }
 
-function renderFooter(t) {
-  return `
-    <footer class="footer">
-      <div class="container">
-        <div class="footer__grid">
-          <div class="footer__brand">
-            <a href="#" class="brand"><span class="brand__mark" aria-hidden="true"></span><span>${site.company.shortName}</span><span class="brand__co">${site.company.legalSuffix}</span></a>
-            <address class="footer__addr">
-              ${site.company.address.join("<br>")}<br>
-              EU VAT: ${site.company.vat}<br>
-              KRS: ${site.company.krs}<br>
-              REGON: ${site.company.regon}<br>
-              EORI: ${site.company.eori}
-            </address>
-            <div class="open-source-note">${html(t.footer[4])} · <a href="/LICENSE">MIT</a></div>
-          </div>
-          <div class="footer__col"><h5>${html(t.footer[0])}</h5><ul><li><a href="#capabilities">${html(t.nav[0])}</a></li><li><a href="#coverage">${html(t.nav[1])}</a></li><li><a href="mailto:${site.company.email}">Trade desk</a></li></ul></div>
-          <div class="footer__col"><h5>${html(t.footer[1])}</h5><ul><li><a href="#about">${html(t.nav[4])}</a></li><li><a href="#contact">${html(t.nav[5])}</a></li><li><a href="/README.md">README</a></li></ul></div>
-          <div class="footer__col"><h5>${html(t.footer[2])}</h5><ul><li>${site.company.name}</li><li>EU VAT: ${site.company.vat}</li><li>KRS: ${site.company.krs}</li><li>REGON: ${site.company.regon}</li></ul></div>
-        </div>
-        <div class="footer__legal"><span>© 2026 ${site.company.name}</span><a href="/content/site.json">${html(t.footer[3])}</a><span>${html(t.footerNote || "")}</span></div>
-      </div>
-    </footer>
-  `;
-}
-
-function scrollToSectionFromHash() {
-  const raw = location.hash.replace(/^#/, "");
-  if (!raw || raw.includes("=")) return;
-  const target = document.getElementById(raw);
-  if (target) requestAnimationFrame(() => target.scrollIntoView());
-}
-
-function render(lang = currentLanguage()) {
-  const t = getContent(lang);
-  resetPageMeta(t);
-  root.innerHTML = [
-    renderTopbar(t, lang),
-    renderTicker(),
-    renderHero(t),
-    renderStats(t),
-    renderTrust(t),
-    renderCapabilities(t, lang),
-    renderCoverage(t),
-    renderMethod(t),
-    renderInsights(t, lang),
-    renderAbout(t),
-    renderContact(t),
-    renderFooter(t),
-  ].join("");
-  bindLanguageButtons();
-  resetNavAboveBreakpoint();
-  scrollToSectionFromHash();
-}
-
-function renderArticlePage(articleId, lang) {
-  const t = getContent(lang);
-  const ui = articleUi(lang);
-  const article = findArticle(lang, articleId);
-  if (article) {
-    updateArticleMeta(article, articleId, lang);
-  } else {
-    updateUnavailableMeta(lang);
-  }
-  root.innerHTML = [
-    renderTopbar(t, lang),
-    `<main id="article" class="article-detail container"></main>`,
-    renderFooter(t),
-  ].join("");
-  const main = root.querySelector("#article");
-  main.appendChild(article ? buildArticleDetail(article, lang, ui) : buildUnavailable(ui));
-  bindLanguageButtons();
-  resetNavAboveBreakpoint();
-}
-
 function renderRoute() {
-  const route = currentRoute();
-  document.documentElement.lang = route.lang;
-  if (validLanguages.has(route.lang)) localStorage.setItem("erdetek.lang", route.lang);
-  if (route.articleId) {
-    renderArticlePage(route.articleId, route.lang);
+  const path = pathRoute(location.pathname);
+  const lang = validLanguages.has(path.lang) ? path.lang : "en";
+  const languages = site.languages.filter(({code}) => validLanguages.has(code));
+  const inventory = Object.fromEntries(languages.map(({code}) =>
+    [code, getArticles(code).map(({content_id}) => content_id)]));
+  const alias = aliasRoute(location.hash, lang, inventory);
+  const resource = alias?.resource || (alias ? "" : path.resource);
+  const locale = alias?.lang || lang;
+  const pack = getContent(locale);
+  const articles = getArticles(locale);
+  const sharedByNumber = new Map(site.shared.capabilities.map((group) => [group.n, group]));
+  const items = capabilitiesItems(pack, locale).map((group) => {
+    const shared = sharedByNumber.get(group.n);
+    return {...group, image: group.image || shared?.image, items: group.items || shared?.items};
+  });
+  const view = brandbook({site, pack, lang: locale, resource, escape: html, text: plainTextFrom, items, articles, languages});
+  const isArticle = resource.startsWith("articles/");
+  const article = isArticle ? findArticle(locale, resource.slice("articles/".length)) : null;
+  document.documentElement.lang = locale;
+  root.dataset.legacyArticles = JSON.stringify(inventory);
+  const body = isArticle ? "" : view.renderBody() ?? ({
+    about: () => renderAbout(pack) + renderContact(pack),
+    products: () => renderCapabilities(pack, locale) + renderCoverage(pack) + renderContact(pack),
+    terms: () => renderMethod(pack) + renderCoverage(pack) + renderContact(pack),
+    faq: () => renderContact(pack),
+    missing: () => renderContact(pack),
+  }[resource]?.() ?? "");
+  root.innerHTML = view.header() + `<main${isArticle ? ' id="article" class="article-detail container"' : ""}>${body}</main>` + view.footer();
+  if (isArticle) {
+    const ui = articleUi(locale);
+    const main = root.querySelector("main");
+    if (article) {
+      main.append(buildArticleDetail(article, locale, ui, view));
+      updateArticleMeta(article, article.content_id, locale);
+    } else {
+      main.append(buildUnavailable(ui, locale));
+      updateUnavailableMeta(locale);
+    }
   } else {
-    render(route.lang);
+    clearArticleMeta();
+    const heading = root.querySelector("h1");
+    const description = root.querySelector("main .book-lead, .direction-page .direction-copy > p")?.textContent
+      || pack.heroLede || DEFAULT_DESCRIPTION;
+    document.title = `${heading?.textContent || site.company.shortName} | Erdetek`;
+    ensureDescriptionMeta().setAttribute("content", description);
+    setCanonical(`https://erdetek.eu${localPath(locale, resource)}`);
   }
+  initControls();
 }
 
-window.addEventListener("hashchange", () => {
+window.addEventListener("hashchange", () => { renderRoute(); window.scrollTo(0, 0); });
+window.addEventListener("popstate", () => renderRoute());
+root.addEventListener("click", (event) => {
+  const anchor = event.target.closest("a[href]");
+  if (!anchor || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const url = new URL(anchor.href);
+  if (url.origin !== location.origin || url.hash || !url.pathname.endsWith("/")) return;
+  event.preventDefault();
+  history.pushState(null, "", url.pathname + url.search);
+  const lang = anchor.dataset.lang;
+  if (lang) storeLanguage(lang);
   renderRoute();
+  window.scrollTo(0, 0);
 });
 
 async function boot() {
