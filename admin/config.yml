@@ -67,6 +67,12 @@ collections:
                   - { label: Title, name: title, widget: string }
                   - { label: Body, name: body, widget: text }
                   - { label: Tag, name: tag, widget: string }
+                  - { label: Illustration, name: image, widget: image, required: false }
+                  - label: Products
+                    name: items
+                    widget: list
+                    required: false
+                    field: { label: Product, name: product, widget: string }
               - label: Coverage desks
                 name: desks
                 widget: list
@@ -74,6 +80,7 @@ collections:
                   - { label: City, name: city, widget: string }
                   - { label: Timezone, name: tz, widget: string }
                   - { label: Focus, name: focus, widget: text }
+                  - { label: Region, name: region, widget: select, options: [pl, north, baltic, south], required: false }
               - label: Method steps
                 name: steps
                 widget: list
@@ -93,6 +100,8 @@ collections:
                   - { label: Body, name: body, widget: text }
                   - { label: Figure class, name: img, widget: select, options: [a, b, c] }
                   - { label: Figure label, name: label, widget: string }
+                  - { label: Article ID, name: content_id, widget: string, required: false }
+                  - { label: Illustration, name: image, widget: image, required: false }
           - label: Languages
             name: i18n
             widget: object

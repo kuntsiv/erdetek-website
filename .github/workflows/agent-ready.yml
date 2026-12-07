@@ -1,0 +1,62 @@
+name: Agent-ready release checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      lastmod:
+        description: Truthful release date (YYYY-MM-DD), blank uses source commit date
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm run check
+        name: Project preflight
+      - name: Install pinned browser test dependency
+        run: |
+          python -m pip install --disable-pip-version-check "playwright==1.58.0"
+          python -m playwright install --with-deps chromium
+      - name: Select truthful release date
+        id: release_date
+        env:
+          REQUESTED_DATE: ${{ inputs.lastmod }}
+        run: |
+          set -eu
+          if [ -n "${REQUESTED_DATE:-}" ]; then d="$REQUESTED_DATE"; else d="$(git log -1 --format=%cs -- content/site.json)"; fi
+          case "$d" in ????-??-??) ;; *) echo "Invalid release date: $d" >&2; exit 1 ;; esac
+          python -c 'from datetime import date; import sys; date.fromisoformat(sys.argv[1])' "$d"
+          echo "value=$d" >> "$GITHUB_OUTPUT"
+      - name: Prepare and verify release candidate
+        env:
+          CONTENT_DATE: ${{ steps.release_date.outputs.value }}
+        run: tools/prepare_geo_release.sh content/site.json "$RUNNER_TEMP/agent-ready-parent/candidate" "$CONTENT_DATE"
+      - name: Check served release over HTTP
+        env:
+          SITE_DIR: ${{ runner.temp }}/agent-ready-parent/candidate
+        run: |
+          set -eu
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory "$SITE_DIR" >"$RUNNER_TEMP/agent-ready-http.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 50); do
+            if python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/")' >/dev/null 2>&1; then ready=1; break; fi
+            sleep 0.2
+          done
+          if [ "$ready" -ne 1 ]; then cat "$RUNNER_TEMP/agent-ready-http.log"; exit 1; fi
+          python3 tools/check_agent_ready.py --base-url http://127.0.0.1:8765
+          python3 tools/check_agent_ready_transport.py --base-url http://127.0.0.1:8765 --smoke
